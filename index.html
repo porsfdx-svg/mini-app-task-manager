@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Task Manager - Telegram Mini App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--tg-theme-bg-color, #f8f9fa);
+            color: var(--tg-theme-text-color, #212529);
+        }
+        .task-card {
+            background: var(--tg-theme-secondary-bg-color, #ffffff);
+            border: 1px solid var(--tg-theme-section-separator-color, #e9ecef);
+        }
+        .btn-primary {
+            background: var(--tg-theme-button-color, #0088cc);
+            color: var(--tg-theme-button-text-color, #ffffff);
+        }
+        .status-badge {
+            font-size: 0.75rem;
+            padding: 0.25rem 0.5rem;
+            border-radius: 9999px;
+            font-weight: 600;
+        }
+        .status-pending { background: #fef3c7; color: #92400e; }
+        .status-in-progress { background: #dbeafe; color: #1e40af; }
+        .status-completed { background: #d1fae5; color: #065f46; }
+    </style>
+</head>
+<body class="min-h-screen">
+    <div class="container mx-auto px-4 py-6 max-w-md">
+        <!-- Header -->
+        <header class="mb-6">
+            <h1 class="text-2xl font-bold text-center mb-2">📋 Менеджер задач</h1>
+            <p class="text-center text-sm opacity-75" id="currentDate"></p>
+        </header>
+
+        <!-- Add Task Form -->
+        <section class="mb-6">
+            <div class="task-card rounded-lg p-4 shadow-sm">
+                <h2 class="text-lg font-semibold mb-3">➕ Добавить задачу</h2>
+                <form id="taskForm" class="space-y-3">
+                    <input 
+                        type="text" 
+                        id="taskTitle" 
+                        placeholder="Название задачи..."
+                        class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        required
+                    >
+                    <select 
+                        id="taskStatus" 
+                        class="w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                        <option value="pending">🟡 Ожидает</option>
+                        <option value="in-progress">🔵 В процессе</option>
+                        <option value="completed">🟢 Выполнено</option>
+                    </select>
+                    <button 
+                        type="submit" 
+                        class="w-full btn-primary py-2 px-4 rounded-lg font-medium transition-colors"
+                    >
+                        Добавить задачу
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- Filter Tabs -->
+        <section class="mb-4">
+            <div class="flex space-x-2 overflow-x-auto pb-2">
+                <button onclick="filterTasks('all')" class="filter-btn px-3 py-1 rounded-full text-sm font-medium bg-gray-200 text-gray-700 whitespace-nowrap">
+                    Все
+                </button>
+                <button onclick="filterTasks('pending')" class="filter-btn px-3 py-1 rounded-full text-sm font-medium bg-yellow-100 text-yellow-800 whitespace-nowrap">
+                    Ожидает
+                </button>
+                <button onclick="filterTasks('in-progress')" class="filter-btn px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800 whitespace-nowrap">
+                    В процессе
+                </button>
+                <button onclick="filterTasks('completed')" class="filter-btn px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800 whitespace-nowrap">
+                    Выполнено
+                </button>
+            </div>
+        </section>
+
+        <!-- Tasks List -->
+        <section>
+            <div id="tasksList" class="space-y-3">
+                <!-- Tasks will be dynamically added here -->
+            </div>
+            
+            <div id="emptyState" class="text-center py-8 opacity-50">
+                <div class="text-4xl mb-2">📝</div>
+                <p>Нет задач. Добавьте первую задачу!</p>
+            </div>
+        </section>
+
+        <!-- Statistics -->
+        <footer class="mt-8 pt-4 border-t">
+            <div class="grid grid-cols-3 gap-2 text-center">
+                <div class="task-card rounded-lg p-3">
+                    <div class="text-lg font-bold text-yellow-600" id="pendingCount">0</div>
+                    <div class="text-xs opacity-75">Ожидает</div>
+                </div>
+                <div class="task-card rounded-lg p-3">
+                    <div class="text-lg font-bold text-blue-600" id="progressCount">0</div>
+                    <div class="text-xs opacity-75">В процессе</div>
+                </div>
+                <div class="task-card rounded-lg p-3">
+                    <div class="text-lg font-bold text-green-600" id="completedCount">0</div>
+                    <div class="text-xs opacity-75">Выполнено</div>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        // Task Manager Class
+        class TaskManager {
+            constructor() {
+                this.tasks = this.loadTasks();
+                this.currentFilter = 'all';
+                this.init();
+            }
+
+            init() {
+                this.setupTelegramWebApp();
+                this.setupEventListeners();
+                this.updateDate();
+                this.render();
+                this.updateStatistics();
+            }
+
+            setupTelegramWebApp() {
+                if (window.Telegram && window.Telegram.WebApp) {
+                    const webApp = window.Telegram.WebApp;
+                    webApp.ready();
+                    webApp.expand();
+                    
+                    // Устанавливаем заголовок
+                    webApp.HeaderButton.onClick(() => {
+                        webApp.close();
+                    });
+                    
+                    // Применяем тему Telegram
+                    document.body.style.setProperty('--tg-theme-bg-color', webApp.backgroundColor);
+                    document.body.style.setProperty('--tg-theme-text-color', webApp.textColor);
+                    document.body.style.setProperty('--tg-theme-button-color', webApp.buttonColor);
+                    document.body.style.setProperty('--tg-theme-button-text-color', webApp.buttonTextColor);
+                }
+            }
+
+            setupEventListeners() {
+                const form = document.getElementById('taskForm');
+                form.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    this.addTask();
+                });
+            }
+
+            updateDate() {
+                const dateElement = document.getElementById('currentDate');
+                const today = new Date();
+                const options = { 
+                    weekday: 'long', 
+                    year: 'numeric', 
+                    month: 'long', 
+                    day: 'numeric' 
+                };
+                dateElement.textContent = today.toLocaleDateString('ru-RU', options);
+            }
+
+            generateId() {
+                return Date.now().toString(36) + Math.random().toString(36).substr(2);
+            }
+
+            addTask() {
+                const titleInput = document.getElementById('taskTitle');
+                const statusSelect = document.getElementById('taskStatus');
+                
+                const title = titleInput.value.trim();
+                const status = statusSelect.value;
+                
+                if (!title) return;
+
+                const task = {
+                    id: this.generateId(),
+                    title: title,
+                    status: status,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString()
+                };
+
+                this.tasks.unshift(task);
+                this.saveTasks();
+                this.render();
+                this.updateStatistics();
+
+                // Очищаем форму
+                titleInput.value = '';
+                statusSelect.value = 'pending';
+
+                // Вибрация при добавлении (если поддерживается)
+                if (window.Telegram && window.Telegram.WebApp) {
+                    window.Telegram.WebApp.HapticFeedback.notificationOccurred('success');
+                }
+            }
+
+            deleteTask(taskId) {
+                this.tasks = this.tasks.filter(task => task.id !== taskId);
+                this.saveTasks();
+                this.render();
+                this.updateStatistics();
+
+                // Вибрация при удалении
+                if (window.Telegram && window.Telegram.WebApp) {
+                    window.Telegram.WebApp.HapticFeedback.notificationOccurred('warning');
+                }
+            }
+
+            updateTaskStatus(taskId, newStatus) {
+                const task = this.tasks.find(t => t.id === taskId);
+                if (task) {
+                    task.status = newStatus;
+                    task.updatedAt = new Date().toISOString();
+                    this.saveTasks();
+                    this.render();
+                    this.updateStatistics();
+
+                    // Вибрация при изменении статуса
+                    if (window.Telegram && window.Telegram.WebApp) {
+                        window.Telegram.WebApp.HapticFeedback.selectionChanged();
+                    }
+                }
+            }
+
+            filterTasks(filter) {
+                this.currentFilter = filter;
+                this.render();
+                
+                // Обновляем стили кнопок фильтра
+                document.querySelectorAll('.filter-btn').forEach(btn => {
+                    btn.classList.remove('ring-2', 'ring-offset-2', 'ring-blue-500');
+                });
+                event.target.classList.add('ring-2', 'ring-offset-2', 'ring-blue-500');
+            }
+
+            getFilteredTasks() {
+                if (this.currentFilter === 'all') {
+                    return this.tasks;
+                }
+                return this.tasks.filter(task => task.status === this.currentFilter);
+            }
+
+            render() {
+                const tasksList = document.getElementById('tasksList');
+                const emptyState = document.getElementById('emptyState');
+                const filteredTasks = this.getFilteredTasks();
+
+                if (filteredTasks.length === 0) {
+                    tasksList.innerHTML = '';
+                    emptyState.style.display = 'block';
+                    return;
+                }
+
+                emptyState.style.display = 'none';
+                
+                tasksList.innerHTML = filteredTasks.map(task => this.createTaskCard(task)).join('');
+                
+                // Добавляем обработчики событий
+                this.attachTaskEventListeners();
+            }
+
+            createTaskCard(task) {
+                const statusConfig = {
+                    'pending': { emoji: '🟡', label: 'Ожидает', class: 'status-pending' },
+                    'in-progress': { emoji: '🔵', label: 'В процессе', class: 'status-in-progress' },
+                    'completed': { emoji: '🟢', label: 'Выполнено', class: 'status-completed' }
+                };
+
+                const status = statusConfig[task.status];
+                const createdDate = new Date(task.createdAt).toLocaleDateString('ru-RU');
+
+                return `
+                    <div class="task-card rounded-lg p-4 shadow-sm" data-task-id="${task.id}">
+                        <div class="flex items-start justify-between mb-2">
+                            <h3 class="font-medium flex-1 mr-2">${this.escapeHtml(task.title)}</h3>
+                            <button 
+                                onclick="taskManager.deleteTask('${task.id}')"
+                                class="text-red-500 hover:text-red-700 transition-colors"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center space-x-2">
+                                <span class="status-badge ${status.class}">
+                                    ${status.emoji} ${status.label}
+                                </span>
+                                <span class="text-xs opacity-50">${createdDate}</span>
+                            </div>
+                            
+                            <select 
+                                onchange="taskManager.updateTaskStatus('${task.id}', this.value)"
+                                class="text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            >
+                                <option value="pending" ${task.status === 'pending' ? 'selected' : ''}>🟡 Ожидает</option>
+                                <option value="in-progress" ${task.status === 'in-progress' ? 'selected' : ''}>🔵 В процессе</option>
+                                <option value="completed" ${task.status === 'completed' ? 'selected' : ''}>🟢 Выполнено</option>
+                            </select>
+                        </div>
+                    </div>
+                `;
+            }
+
+            attachTaskEventListeners() {
+                // События уже добавлены через onclick в HTML
+            }
+
+            updateStatistics() {
+                const stats = {
+                    pending: this.tasks.filter(t => t.status === 'pending').length,
+                    inProgress: this.tasks.filter(t => t.status === 'in-progress').length,
+                    completed: this.tasks.filter(t => t.status === 'completed').length
+                };
+
+                document.getElementById('pendingCount').textContent = stats.pending;
+                document.getElementById('progressCount').textContent = stats.inProgress;
+                document.getElementById('completedCount').textContent = stats.completed;
+            }
+
+            saveTasks() {
+                localStorage.setItem('telegram_tasks', JSON.stringify(this.tasks));
+            }
+
+            loadTasks() {
+                const saved = localStorage.getItem('telegram_tasks');
+                return saved ? JSON.parse(saved) : [];
+            }
+
+            escapeHtml(text) {
+                const div = document.createElement('div');
+                div.textContent = text;
+                return div.innerHTML;
+            }
+        }
+
+        // Глобальная функция для фильтрации
+        function filterTasks(filter) {
+            taskManager.filterTasks(filter);
+        }
+
+        // Инициализация приложения
+        let taskManager;
+        document.addEventListener('DOMContentLoaded', () => {
+            taskManager = new TaskManager();
+        });
+    </script>
+</body>
+</html>
